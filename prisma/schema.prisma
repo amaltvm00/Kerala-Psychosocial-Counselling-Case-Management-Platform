@@ -1,0 +1,310 @@
+// Prisma Schema for KPCMP (Kerala Psychosocial Counselling & Case Management Platform)
+// Governed by Mental Healthcare Act 2017 & DPDP Act 2023
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum InstitutionType {
+  DMHP_CENTRE
+  PHC
+  CHC
+  TALUK_HOSPITAL
+  SCHOOL_CELL
+  COLLEGE_CELL
+  OTHER
+}
+
+enum UserRole {
+  COUNSELLOR
+  DISTRICT_COORDINATOR
+  STATE_ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  TRANSGENDER
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum ConsentStatus {
+  PENDING
+  GIVEN
+  WITHDRAWN
+}
+
+enum ProgrammeType {
+  GENERAL
+  SCHOOL_MH
+  GERIATRIC_MH
+  SUICIDE_PREVENTION
+  SUBSTANCE_ABUSE
+  DISASTER_CRISIS
+  CHILD_PROTECTION
+  OTHER
+}
+
+enum CaseStatus {
+  NEW_INTAKE
+  ACTIVE
+  FOLLOW_UP_DUE
+  ON_HOLD
+  DROPPED_OUT
+  CLOSED_RESOLVED
+  CLOSED_REFERRED_OUT
+  CLOSED_DISCONTINUED
+}
+
+enum RiskLevel {
+  NONE
+  LOW
+  MODERATE
+  HIGH
+  IMMINENT
+}
+
+enum ReferralStatus {
+  RAISED
+  ACCEPTED
+  COMPLETED
+  DECLINED
+}
+
+enum AuditAction {
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  STATUS_CHANGE
+  REFERRAL_UPDATE
+  EXPORT_LOG
+}
+
+// ==========================================
+// MODELS
+// ==========================================
+
+/// Kerala 14 Districts
+model District {
+  id           String        @id @default(uuid())
+  code         String        @unique // e.g., "TVM", "EKM"
+  name         String        @unique // e.g., "Thiruvananthapuram"
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  institutions Institution[]
+  users        User[]
+  cases        Case[]
+
+  @@map("districts")
+}
+
+/// Healthcare/Educational Counselling Facility
+model Institution {
+  id          String          @id @default(uuid())
+  name        String
+  type        InstitutionType
+  districtId  String
+  district    District        @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  users       User[]
+  cases       Case[]
+  referralsTo Referral[]      @relation("ReferredToInstitution")
+
+  @@map("institutions")
+}
+
+/// System User Account (Counsellor, Coordinator, Admin)
+model User {
+  id                     String              @id @default(uuid())
+  email                  String              @unique
+  name                   String
+  role                   UserRole            @default(COUNSELLOR)
+  status                 UserStatus          @default(ACTIVE)
+  districtId             String?
+  district               District?           @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  institutionId          String?
+  institution            Institution?        @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+
+  // Auth fields for NextAuth
+  emailVerified          DateTime?
+  passwordHash           String?
+  image                  String?
+
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  // Relations
+  assignedCases          Case[]              @relation("AssignedCounsellor")
+  sessionNotes           SessionNote[]       @relation("CounsellorSessionNotes")
+  attachmentsUploaded    Attachment[]        @relation("UploadedBy")
+  referralsRaised        Referral[]          @relation("ReferralFromUser")
+  referralsReceived      Referral[]          @relation("ReferralToUser")
+  statusChanges          CaseStatusHistory[] @relation("StatusChangedBy")
+  auditLogs              AuditLog[]          @relation("ActorAuditLogs")
+
+  @@map("users")
+}
+
+/// Client Record (Identifiable or Anonymous Intake)
+model Client {
+  id               String        @id @default(uuid())
+  displayName      String?       // Encrypted or pseudonym display name
+  pseudonymId      String?       @unique // e.g., "KPCMP-ANON-2026-8812"
+  age              Int?
+  ageBand          String?       // e.g., "18-25", "60+"
+  gender           Gender        @default(OTHER)
+  contactEncrypted String?       // Field-level encrypted phone/email
+  addressEncrypted String?       // Field-level encrypted address (district/taluk/panchayat level)
+  consentStatus    ConsentStatus @default(PENDING)
+  isAnonymous      Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  cases            Case[]
+
+  @@map("clients")
+}
+
+/// Individual Clinical Case File
+model Case {
+  id                   String              @id @default(uuid())
+  caseNumber           String              @unique // e.g., "KPCMP-TVM-2026-0001"
+  clientId             String
+  client               Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  programmeType        ProgrammeType       @default(GENERAL)
+  districtId           String
+  district             District            @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  institutionId        String
+  institution          Institution         @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  assignedCounsellorId String
+  assignedCounsellor   User                @relation("AssignedCounsellor", fields: [assignedCounsellorId], references: [id], onDelete: Cascade)
+
+  status               CaseStatus          @default(NEW_INTAKE)
+  isEscalated          Boolean             @default(false)
+  currentRiskLevel     RiskLevel           @default(NONE)
+
+  openedAt             DateTime            @default(now())
+  closedAt             DateTime?
+  closureReason        String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  sessionNotes         SessionNote[]
+  attachments          Attachment[]
+  referrals            Referral[]
+  statusHistory        CaseStatusHistory[]
+
+  @@map("cases")
+}
+
+/// Clinical Session Progress Note
+model SessionNote {
+  id                  String       @id @default(uuid())
+  caseId              String
+  case                Case         @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  counsellorId        String
+  counsellor          User         @relation("CounsellorSessionNotes", fields: [counsellorId], references: [id], onDelete: Cascade)
+  date                DateTime     @default(now())
+  summary             String       // Clinical session narrative
+  riskAssessment      RiskLevel    @default(NONE)
+  nextAppointmentDate DateTime?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  attachments         Attachment[]
+
+  @@map("session_notes")
+}
+
+/// Case File or Session Attachment
+model Attachment {
+  id            String       @id @default(uuid())
+  caseId        String?
+  case          Case?        @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  sessionNoteId String?
+  sessionNote   SessionNote? @relation(fields: [sessionNoteId], references: [id], onDelete: Cascade)
+  fileName      String
+  fileUrl       String
+  fileType      String       // e.g., "application/pdf"
+  fileSize      Int?
+  uploadedById  String
+  uploadedBy    User         @relation("UploadedBy", fields: [uploadedById], references: [id], onDelete: Cascade)
+  uploadedAt    DateTime     @default(now())
+
+  @@map("attachments")
+}
+
+/// Inter-Institution or External Referral Record
+model Referral {
+  id               String         @id @default(uuid())
+  caseId           String
+  case             Case           @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  fromUserId       String
+  fromUser         User           @relation("ReferralFromUser", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUserId         String?
+  toUser           User?          @relation("ReferralToUser", fields: [toUserId], references: [id], onDelete: SetNull)
+  toInstitutionId  String?
+  toInstitution    Institution?   @relation("ReferredToInstitution", fields: [toInstitutionId], references: [id], onDelete: SetNull)
+  toExternalEntity String?        // e.g., "Tele-MANAS Kerala", "NIMHANS", "District Hospital Psychiatry OPD"
+
+  status           ReferralStatus @default(RAISED)
+  reason           String?
+  raisedAt         DateTime       @default(now())
+  slaDueAt         DateTime?
+  resolvedAt       DateTime?
+  updatedAt        DateTime       @updatedAt
+
+  @@map("referrals")
+}
+
+/// Case Status Transition State Machine History
+model CaseStatusHistory {
+  id          String     @id @default(uuid())
+  caseId      String
+  case        Case       @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  fromStatus  CaseStatus
+  toStatus    CaseStatus
+  changedById String
+  changedBy   User       @relation("StatusChangedBy", fields: [changedById], references: [id], onDelete: Cascade)
+  changedAt   DateTime   @default(now())
+  reason      String?
+
+  @@map("case_status_history")
+}
+
+/// Central Audit Log Table (Rule #2 & #4: PII-sanitized logging)
+model AuditLog {
+  id         String      @id @default(uuid())
+  actorId    String
+  actor      User        @relation("ActorAuditLogs", fields: [actorId], references: [id], onDelete: Cascade)
+  action     AuditAction
+  entityType String      // "Client", "Case", "SessionNote", "Referral", etc.
+  entityId   String
+  reasonCode String?     // e.g., "ROUTINE_ACCESS", "SUPERVISORY_REVIEW"
+  details    String?     // PII-sanitized details
+  timestamp  DateTime    @default(now())
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([timestamp])
+  @@map("audit_logs")
+}

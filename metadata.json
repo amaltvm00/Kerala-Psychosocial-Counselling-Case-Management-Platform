@@ -1,0 +1,6 @@
+{
+  "name": "KPCMP - Kerala Psychosocial Counselling & Case Management Platform",
+  "description": "Case-management and MIS system for psychologists and counsellors across Kerala's 14 districts under DMHP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
